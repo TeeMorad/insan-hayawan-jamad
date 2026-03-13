@@ -50,10 +50,20 @@ const els = {
   inputPlaces: document.getElementById('input-places'),
 
   // Results
+  aiLoading: document.getElementById('ai-loading'),
   resultsLetter: document.getElementById('results-letter'),
   resultsTable: document.getElementById('results-table'),
   leaderboard: document.getElementById('leaderboard'),
   btnNextRound: document.getElementById('btn-next-round'),
+
+  // Voting Modal
+  votingModal: document.getElementById('voting-modal'),
+  votePlayerName: document.getElementById('vote-player-name'),
+  voteCategory: document.getElementById('vote-category'),
+  voteWordValue: document.getElementById('vote-word-value'),
+  btnVoteYes: document.getElementById('btn-vote-yes'),
+  btnVoteNo: document.getElementById('btn-vote-no'),
+  voteWaiting: document.getElementById('vote-waiting'),
 
   // Toast
   toastContainer: document.getElementById('toast-container'),
@@ -255,6 +265,45 @@ els.btnNextRound.addEventListener('click', () => {
   socket.emit('start-game');
 });
 
+// ===== VOTING ACTIONS =====
+els.btnVoteYes.addEventListener('click', () => {
+  socket.emit('submit-vote', { yes: true });
+  hideVotingButtons();
+});
+
+els.btnVoteNo.addEventListener('click', () => {
+  socket.emit('submit-vote', { yes: false });
+  hideVotingButtons();
+});
+
+function hideVotingButtons() {
+  els.btnVoteYes.style.display = 'none';
+  els.btnVoteNo.style.display = 'none';
+  els.voteWaiting.style.display = 'block';
+}
+
+function showVotingModal(playerName, category, word, isMe) {
+  els.votePlayerName.textContent = playerName;
+  els.voteCategory.textContent = categoryLabels[category];
+  els.voteWordValue.textContent = word;
+  
+  if (isMe) {
+    hideVotingButtons();
+    els.voteWaiting.style.display = 'block';
+    els.voteWaiting.textContent = '⏳ في انتظار تصويت باقي اللاعبين...';
+  } else {
+    els.btnVoteYes.style.display = 'block';
+    els.btnVoteNo.style.display = 'block';
+    els.voteWaiting.style.display = 'none';
+  }
+  
+  els.votingModal.style.display = 'flex';
+}
+
+function hideVotingModal() {
+  els.votingModal.style.display = 'none';
+}
+
 // ===== SOCKET EVENTS =====
 
 // Room created
@@ -347,7 +396,7 @@ socket.on('round-stopping', ({ stoppedBy, countdown }) => {
     remaining--;
     if (remaining <= 0) {
       clearInterval(state.countdownInterval);
-      els.countdownText.textContent = 'جاري حساب النتائج...';
+      els.countdownText.textContent = 'انتهى الوقت!';
       els.countdownFill.style.width = '0%';
       // Submit latest answers
       socket.emit('submit-answers', getAnswers());
@@ -358,12 +407,21 @@ socket.on('round-stopping', ({ stoppedBy, countdown }) => {
   }, 1000);
 });
 
+// AI Calculating Results
+socket.on('calculating-results', () => {
+  if (state.countdownInterval) clearInterval(state.countdownInterval);
+  els.countdownBar.style.display = 'none';
+  els.aiLoading.style.display = 'flex';
+});
+
 // Round results
 socket.on('round-results', ({ results, letter, round, leaderboard }) => {
   if (state.countdownInterval) {
     clearInterval(state.countdownInterval);
     state.countdownInterval = null;
   }
+  
+  els.aiLoading.style.display = 'none';
 
   els.resultsLetter.textContent = letter;
   buildResultsTable(results, letter);
@@ -377,6 +435,21 @@ socket.on('round-results', ({ results, letter, round, leaderboard }) => {
   }
 
   showScreen('results');
+});
+
+// Voting Events
+socket.on('start-voting', ({ word, category, disputedByName, disputerId }) => {
+  const isMe = disputerId === socket.id;
+  showVotingModal(disputedByName, category, word, isMe);
+});
+
+socket.on('vote-result', ({ approved, word }) => {
+  hideVotingModal();
+  if (approved) {
+    showToast(`✅ تم قبول كلمة "${word}" بالتصويت!`, 'success');
+  } else {
+    showToast(`❌ تم رفض كلمة "${word}" بالتصويت`, 'error');
+  }
 });
 
 // Error
@@ -482,7 +555,23 @@ function buildResultsTable(results, letter) {
         answerSpan.textContent = `❌ ${entry.answer}`;
         cell.classList.add('result-invalid');
         scoreSpan.textContent = '0';
+        
+        // Add dispute button for invalid answers (if it's my answer)
+        if (results[pid].name === state.playerName && entry.reason !== 'wrong_letter') {
+           const btnDispute = document.createElement('button');
+           btnDispute.className = 'btn-dispute';
+           btnDispute.textContent = '⚠️ اعتراض';
+           btnDispute.title = 'طلب تصويت من اللاعبين لقبول الكلمة';
+           btnDispute.onclick = () => {
+             socket.emit('dispute-answer', { word: entry.answer, category: cat });
+             btnDispute.disabled = true;
+             btnDispute.textContent = '⏳ جاري التصويت...';
+           };
+           cell.appendChild(btnDispute);
+        }
+
       } else if (entry.shared) {
+        // ... (rest of valid cases handled below)
         answerSpan.textContent = `🔄 ${entry.answer}`;
         cell.classList.add('result-shared');
         scoreSpan.textContent = `+${entry.score}`;
@@ -492,8 +581,10 @@ function buildResultsTable(results, letter) {
         scoreSpan.textContent = `+${entry.score}`;
       }
 
-      cell.appendChild(answerSpan);
-      cell.appendChild(scoreSpan);
+      // Prepend answer and score to cell (since btnDispute might be appended last)
+      cell.insertBefore(scoreSpan, cell.firstChild);
+      cell.insertBefore(answerSpan, cell.firstChild);
+      
       td.appendChild(cell);
       row.appendChild(td);
     });

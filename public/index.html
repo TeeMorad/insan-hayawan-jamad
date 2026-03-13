@@ -88,6 +88,10 @@
             <div class="countdown-fill" id="countdown-fill"></div>
           </div>
         </div>
+        <div id="ai-loading" class="ai-loading" style="display:none;">
+          <div class="spinner"></div>
+          <div class="loading-text">جاري تقييم الإجابات عبر الذكاء الاصطناعي... 🤖</div>
+        </div>
       </div>
 
       <div class="card glass-card play-card">
@@ -154,6 +158,28 @@
       </button>
     </section>
 
+  </div>
+
+  <!-- Voting Modal -->
+  <div id="voting-modal" class="modal-overlay" style="display:none;">
+    <div class="modal-content glass-card">
+      <h3 class="modal-title">⚠️ اعتراض!</h3>
+      <p class="modal-desc"><span id="vote-player-name" class="highlight"></span> اعترض على رفض إجابته في فئة <span id="vote-category" class="highlight"></span>.</p>
+      
+      <div class="vote-word-display">
+        الكلمة: <span id="vote-word-value"></span>
+      </div>
+      
+      <p class="modal-question">هل تقبل هذه الكلمة كإجابة صحيحة؟</p>
+      
+      <div class="vote-buttons">
+        <button id="btn-vote-yes" class="btn btn-success">✅ نعم (أقبلها)</button>
+        <button id="btn-vote-no" class="btn btn-danger">❌ لا (أرفضها)</button>
+      </div>
+      <div id="vote-waiting" class="vote-waiting" style="display:none;">
+        ⏳ في انتظار تصويت باقي اللاعبين...
+      </div>
+    </div>
   </div>
 
   <!-- Toast container -->

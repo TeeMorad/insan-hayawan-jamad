@@ -3,10 +3,15 @@ const http = require('http');
 const { Server } = require('socket.io');
 const path = require('path');
 const fs = require('fs');
+require('dotenv').config();
+const { GoogleGenAI } = require('@google/genai');
 
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
+
+// Initialize Gemini
+const aiClient = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
 // Serve static files
 app.use(express.static(path.join(__dirname, 'public')));
@@ -71,7 +76,52 @@ function getBaseLetter(char) {
   return char;
 }
 
-function validateAnswer(answer, letter, category) {
+// --- AI Validation ---
+
+async function validateAnswersWithAI(letter, answersToValidate) {
+  if (answersToValidate.length === 0) return {};
+
+  const prompt = `
+You are an expert Arabic linguist and judge for the game "انسان حيوان جماد" (Name, Animal, Plant, Object, Place).
+Your task is to validate a list of answers submitted by players. Each answer must:
+1. Start with the Arabic letter "${letter}" (pay attention to variations like أ, إ, آ matching ا).
+2. Actually exist and be a valid Arabic word for the given category.
+
+Categories:
+- names (انسان): male or female human name
+- animals (حيوان): animal, bird, insect, fish
+- plants (نبات): plant, tree, flower, fruit, vegetable
+- objects (جماد): inanimate object, non-living thing
+- places (بلاد): country, city, geographical region
+
+Here are the answers to validate:
+${JSON.stringify(answersToValidate, null, 2)}
+
+Return a JSON object where the keys are the original "word" provided, and the value is a boolean (true if valid, false if invalid). Be slightly generous with rare but real words, but strictly reject gibberish, wrong categories, or words starting with the wrong letter.
+`;
+
+  try {
+    const response = await aiClient.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: prompt,
+      config: {
+        responseMimeType: "application/json",
+      }
+    });
+    
+    const resultText = response.text();
+    return JSON.parse(resultText);
+  } catch (err) {
+    if (err.status === 503) {
+      console.warn("⚠️ AI Service Unavailable (503). Using local dictionary fallback...");
+    } else {
+      console.error("⚠️ AI Validation Error:", err.message);
+    }
+    return null; // Signals to use fallback
+  }
+}
+
+function validateAnswerFallback(answer, letter, category) {
   if (!answer || answer.trim() === '') {
     return { valid: false, reason: 'empty' };
   }
@@ -248,19 +298,155 @@ io.on('connection', (socket) => {
       console.log(`${socket.playerName} left room ${roomId}`);
     }
   });
+
+  // --- Voting System ---
+  socket.on('dispute-answer', ({ word, category }) => {
+    const room = rooms[socket.roomId];
+    if (!room || room.status !== 'waiting') return; // Only dispute during results phase
+
+    // Initialize voting session
+    room.votingSession = {
+      word,
+      category,
+      disputedBy: socket.id,
+      disputedByName: room.players.find(p => p.id === socket.id)?.name,
+      votes: { yes: 0, no: 0 },
+      voters: new Set(),
+      targetVotes: room.players.length - 1 // Everyone except the disputer
+    };
+
+    // If I'm the only player, auto-approve
+    if (room.votingSession.targetVotes <= 0) {
+      resolveDispute(socket.roomId, true);
+      return;
+    }
+
+    // Broadcast to others to vote
+    io.to(socket.roomId).emit('start-voting', {
+      word,
+      category,
+      disputedByName: room.votingSession.disputedByName,
+      disputerId: socket.id
+    });
+  });
+
+  socket.on('submit-vote', ({ yes }) => {
+    const room = rooms[socket.roomId];
+    if (!room || !room.votingSession) return;
+    if (room.votingSession.voters.has(socket.id)) return; // Already voted
+
+    room.votingSession.voters.add(socket.id);
+    if (yes) room.votingSession.votes.yes++;
+    else room.votingSession.votes.no++;
+
+    // Check if voting is complete
+    if (room.votingSession.voters.size >= room.votingSession.targetVotes) {
+      const approved = room.votingSession.votes.yes > room.votingSession.votes.no;
+      resolveDispute(socket.roomId, approved);
+    }
+  });
 });
+
+function resolveDispute(roomId, approved) {
+  const room = rooms[roomId];
+  const { word, category, disputedBy } = room.votingSession;
+  
+  if (approved) {
+    // Recalculate everything with this word forced to true for this player
+    // For simplicity, we just hack the last results and re-emit
+    const cats = ['names', 'animals', 'plants', 'objects', 'places'];
+    
+    // Set to valid
+    if (room.lastResults && room.lastResults[disputedBy] && room.lastResults[disputedBy].answers[category]) {
+      room.lastResults[disputedBy].answers[category].valid = true;
+      room.lastResults[disputedBy].answers[category].reason = 'approved_by_vote';
+    }
+
+    recalcScoresFromResults(room);
+
+    // Emit updated results
+    io.to(roomId).emit('round-results', {
+      results: room.lastResults,
+      letter: room.currentLetter,
+      round: room.round,
+      leaderboard: getLeaderboard(room)
+    });
+    
+    io.to(roomId).emit('vote-result', { approved: true, word });
+  } else {
+    io.to(roomId).emit('vote-result', { approved: false, word });
+  }
+
+  room.votingSession = null;
+}
+
+function recalcScoresFromResults(room) {
+  const cats = ['names', 'animals', 'plants', 'objects', 'places'];
+  
+  // First, subtract old round scores from total scores
+  room.players.forEach(player => {
+    if (room.lastResults[player.id]) {
+       player.score -= room.lastResults[player.id].roundScore;
+       room.lastResults[player.id].roundScore = 0;
+    }
+  });
+
+  cats.forEach(cat => {
+    const validAnswers = {};
+
+    // Group valid answers by normalized form
+    room.players.forEach(player => {
+      const entry = room.lastResults[player.id].answers[cat];
+      if (entry && entry.valid) {
+        const normalized = normalizeArabic(stripAl(entry.answer));
+        if (!validAnswers[normalized]) validAnswers[normalized] = [];
+        validAnswers[normalized].push(player.id);
+      } else if (entry) {
+        entry.score = 0;
+        entry.shared = false;
+      }
+    });
+
+    // Assign points
+    Object.entries(validAnswers).forEach(([, playerIds]) => {
+      const score = playerIds.length > 1 ? 5 : 10;
+      playerIds.forEach(pid => {
+        room.lastResults[pid].answers[cat].score = score;
+        room.lastResults[pid].answers[cat].shared = playerIds.length > 1;
+        room.lastResults[pid].roundScore += score;
+      });
+    });
+  });
+
+  // Re-add round scores to total
+  room.players.forEach(player => {
+    if (room.lastResults[player.id]) {
+      player.score += room.lastResults[player.id].roundScore;
+      room.lastResults[player.id].totalScore = player.score;
+    }
+  });
+}
+
+function getLeaderboard(room) {
+  return room.players
+    .map(p => ({ name: p.name, score: p.score }))
+    .sort((a, b) => b.score - a.score);
+}
 
 // --- Scoring ---
 
-function calculateResults(roomId) {
+async function calculateResults(roomId) {
   const room = rooms[roomId];
   if (!room) return;
 
-  room.status = 'results';
+  room.status = 'calculating';
+  io.to(roomId).emit('calculating-results'); // Tell UI to show spinner
+
   const cats = ['names', 'animals', 'plants', 'objects', 'places'];
   const results = {};
+  const uniqueAnswersToValidate = [];
 
-  // Validate each player's answers
+  // Initialize results and gather unique non-empty answers to validate
   room.players.forEach(player => {
     const playerAnswers = room.answers[player.id] || {};
     results[player.id] = {
@@ -271,57 +457,74 @@ function calculateResults(roomId) {
 
     cats.forEach(cat => {
       const answer = (playerAnswers[cat] || '').trim();
-      const validation = validateAnswer(answer, room.currentLetter, cat);
       results[player.id].answers[cat] = {
         answer: answer,
-        valid: validation.valid,
-        reason: validation.reason || null,
+        valid: false,
+        reason: null,
         score: 0,
+        shared: false
       };
-    });
-  });
 
-  // Calculate scores — check for shared answers
-  cats.forEach(cat => {
-    const validAnswers = {};
+      if (answer !== '') {
+        // Only ask AI if first letter matches (saves AI calls and prevents obvious junk)
+        const stripped = stripAl(removeTashkeel(answer));
+        const firstChar = getBaseLetter(stripped.charAt(0));
+        const baseLetter = getBaseLetter(room.currentLetter);
 
-    // Group valid answers by normalized form
-    room.players.forEach(player => {
-      const entry = results[player.id].answers[cat];
-      if (entry.valid) {
-        const normalized = normalizeArabic(stripAl(entry.answer));
-        if (!validAnswers[normalized]) validAnswers[normalized] = [];
-        validAnswers[normalized].push(player.id);
+        if (firstChar === baseLetter) {
+          // Check if we already have this exact word queued
+          if (!uniqueAnswersToValidate.some(u => u.word === answer && u.category === cat)) {
+            uniqueAnswersToValidate.push({ word: answer, category: cat });
+          }
+        } else {
+          results[player.id].answers[cat].reason = 'wrong_letter';
+        }
+      } else {
+         results[player.id].answers[cat].reason = 'empty';
       }
     });
+  });
 
-    // Assign 10 for unique, 5 for shared
-    Object.entries(validAnswers).forEach(([, playerIds]) => {
-      const score = playerIds.length > 1 ? 5 : 10;
-      playerIds.forEach(pid => {
-        results[pid].answers[cat].score = score;
-        results[pid].answers[cat].shared = playerIds.length > 1;
-        results[pid].roundScore += score;
-      });
+  // 1. Try AI Validation
+  let aiResults = null;
+  if (uniqueAnswersToValidate.length > 0) {
+    console.log(`Sending ${uniqueAnswersToValidate.length} words to Gemini for validation...`);
+    aiResults = await validateAnswersWithAI(room.currentLetter, uniqueAnswersToValidate);
+  } else {
+    aiResults = {}; // Nothing to validate
+  }
+
+  // 2. Apply Validation Results
+  room.players.forEach(player => {
+    cats.forEach(cat => {
+      const entry = results[player.id].answers[cat];
+      if (entry.answer && !entry.reason) { // Meaning it wasn't empty or wrong letter
+        
+        // If AI succeeded, use its verdict
+        if (aiResults) {
+          entry.valid = aiResults[entry.answer] === true;
+          if (!entry.valid) entry.reason = 'rejected_by_ai';
+        } else {
+          // Fallback to local JSON dictionary
+          const fallback = validateAnswerFallback(entry.answer, room.currentLetter, cat);
+          entry.valid = fallback.valid;
+          if (!entry.valid) entry.reason = 'rejected_by_fallback';
+        }
+      }
     });
   });
 
-  // Update total scores
-  room.players.forEach(player => {
-    player.score += results[player.id].roundScore;
-    results[player.id].totalScore = player.score;
-  });
+  // Store for dispute logic
+  room.lastResults = results;
 
-  // Sort players by total score for leaderboard
-  const leaderboard = room.players
-    .map(p => ({ name: p.name, score: p.score }))
-    .sort((a, b) => b.score - a.score);
+  // Calculate scores (handles shared vs unique points)
+  recalcScoresFromResults(room);
 
   io.to(roomId).emit('round-results', {
-    results,
+    results: room.lastResults,
     letter: room.currentLetter,
     round: room.round,
-    leaderboard
+    leaderboard: getLeaderboard(room)
   });
 
   room.status = 'waiting';
