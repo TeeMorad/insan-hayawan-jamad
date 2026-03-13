@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>انسان حيوان جماد — اللعبة</title>
+  <meta name="description" content="لعبة انسان حيوان جماد اون لاين مع الأصدقاء">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- Particle container -->
+  <div class="particles" id="particles"></div>
+
+  <!-- App Container -->
+  <div class="app-container">
+
+    <!-- ===== SCREEN 1: LOBBY ===== -->
+    <section id="screen-lobby" class="screen active">
+      <div class="logo-container">
+        <div class="logo-icon">🎲</div>
+        <h1 class="logo-title">انسان حيوان جماد</h1>
+        <p class="logo-subtitle">تحدَّ أصدقاءك في أسرع لعبة كلمات!</p>
+      </div>
+
+      <div class="card glass-card lobby-card">
+        <div class="input-group">
+          <label for="player-name">اسمك</label>
+          <input type="text" id="player-name" placeholder="أدخل اسمك..." maxlength="20" autocomplete="off">
+        </div>
+
+        <button id="btn-create" class="btn btn-primary btn-glow">
+          <span class="btn-icon">✨</span>
+          إنشاء غرفة جديدة
+        </button>
+
+        <div class="divider">
+          <span>أو</span>
+        </div>
+
+        <div class="join-row">
+          <input type="text" id="room-code-input" placeholder="كود الغرفة" maxlength="6" class="room-code-field" autocomplete="off" dir="ltr">
+          <button id="btn-join" class="btn btn-secondary">انضمام</button>
+        </div>
+
+        <p id="lobby-error" class="error-text"></p>
+      </div>
+    </section>
+
+    <!-- ===== SCREEN 2: WAITING ROOM ===== -->
+    <section id="screen-waiting" class="screen">
+      <h2 class="screen-title">غرفة الانتظار</h2>
+
+      <div class="card glass-card">
+        <div class="room-code-display">
+          <span class="room-code-label">كود الغرفة</span>
+          <span id="room-code" class="room-code-value" dir="ltr">------</span>
+          <button id="btn-copy-link" class="btn btn-small" title="نسخ رابط الغرفة">📋 نسخ الرابط</button>
+        </div>
+
+        <div class="players-list-container">
+          <h3>اللاعبون <span id="player-count" class="badge">0</span></h3>
+          <ul id="players-list" class="players-list"></ul>
+        </div>
+
+        <button id="btn-start" class="btn btn-primary btn-glow" style="display:none;">
+          <span class="btn-icon">🚀</span>
+          ابدأ اللعبة
+        </button>
+
+        <p class="waiting-hint" id="waiting-hint">في انتظار المضيف لبدء اللعبة...</p>
+      </div>
+    </section>
+
+    <!-- ===== SCREEN 3: PLAY ===== -->
+    <section id="screen-play" class="screen">
+      <div class="play-header">
+        <div class="round-badge">الجولة <span id="round-number">1</span></div>
+        <div class="letter-display" id="letter-display">
+          <span class="letter-char" id="letter-char">?</span>
+        </div>
+        <div id="countdown-bar" class="countdown-bar" style="display:none;">
+          <div class="countdown-text">⏳ <span id="countdown-text">أوقف اللعبة!</span></div>
+          <div class="countdown-progress">
+            <div class="countdown-fill" id="countdown-fill"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card glass-card play-card">
+        <div class="category-inputs">
+          <div class="input-group">
+            <label for="input-names">👤 انسان</label>
+            <input type="text" id="input-names" placeholder="اسم يبدأ بالحرف..." autocomplete="off">
+            <span class="letter-hint" id="hint-names"></span>
+          </div>
+          <div class="input-group">
+            <label for="input-animals">🐾 حيوان</label>
+            <input type="text" id="input-animals" placeholder="حيوان يبدأ بالحرف..." autocomplete="off">
+            <span class="letter-hint" id="hint-animals"></span>
+          </div>
+          <div class="input-group">
+            <label for="input-plants">🌿 نبات</label>
+            <input type="text" id="input-plants" placeholder="نبات يبدأ بالحرف..." autocomplete="off">
+            <span class="letter-hint" id="hint-plants"></span>
+          </div>
+          <div class="input-group">
+            <label for="input-objects">🏺 جماد</label>
+            <input type="text" id="input-objects" placeholder="جماد يبدأ بالحرف..." autocomplete="off">
+            <span class="letter-hint" id="hint-objects"></span>
+          </div>
+          <div class="input-group">
+            <label for="input-places">🌍 بلاد</label>
+            <input type="text" id="input-places" placeholder="بلد أو مدينة يبدأ بالحرف..." autocomplete="off">
+            <span class="letter-hint" id="hint-places"></span>
+          </div>
+        </div>
+
+        <button id="btn-stop" class="btn btn-danger btn-glow btn-stop">
+          <span class="btn-icon">⛔</span>
+          إيقاف!
+        </button>
+      </div>
+    </section>
+
+    <!-- ===== SCREEN 4: RESULTS ===== -->
+    <section id="screen-results" class="screen">
+      <h2 class="screen-title">📊 نتائج الجولة</h2>
+
+      <div class="results-letter-badge">
+        حرف: <span id="results-letter">?</span>
+      </div>
+
+      <div class="card glass-card results-card">
+        <div class="results-table-wrapper">
+          <table id="results-table" class="results-table">
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card glass-card leaderboard-card">
+        <h3>🏆 الترتيب العام</h3>
+        <ol id="leaderboard" class="leaderboard"></ol>
+      </div>
+
+      <button id="btn-next-round" class="btn btn-primary btn-glow" style="display:none;">
+        <span class="btn-icon">🔄</span>
+        الجولة التالية
+      </button>
+    </section>
+
+  </div>
+
+  <!-- Toast container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
